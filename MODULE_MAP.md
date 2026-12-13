@@ -23,9 +23,9 @@ The native consumer target is Windows x64. Feed complete H.264 access units and 
 - `mfdecode/pixels/mf_nv12.tg`
 
 - `mfdecode/__init__.tg`
-- `mfdecode/exports/mf_com.tg`
-- `mfdecode/exports/mf_h264.tg`
-- `mfdecode/exports/mf_nv12.tg`
+- `mf_com.tg`
+- `mf_h264.tg`
+- `mf_nv12.tg`
 
 ## Public API
 
@@ -120,9 +120,9 @@ The native consumer target is Windows x64. Feed complete H.264 access units and 
 ## Package entry points
 
 - `mfdecode` → `mfdecode/__init__.tg`
-- `mf_com` → `mfdecode/exports/mf_com.tg`
-- `mf_h264` → `mfdecode/exports/mf_h264.tg`
-- `mf_nv12` → `mfdecode/exports/mf_nv12.tg`
+- `mf_com` → `mf_com.tg`
+- `mf_h264` → `mf_h264.tg`
+- `mf_nv12` → `mf_nv12.tg`
 
 ## Dependencies
 
@@ -131,10 +131,10 @@ The native consumer target is Windows x64. Feed complete H.264 access units and 
 - `mfdecode/decode/mf_h264.tg` → `mf_com`
 - `mfdecode/pixels/mf_nv12.tg` → `fs`
 - `mfdecode/pixels/mf_nv12.tg` → `mf_h264`
-- `mfdecode/exports/mf_com.tg` → `mfdecode.interop.mf_com`
-- `mfdecode/exports/mf_h264.tg` → `mf_com`
-- `mfdecode/exports/mf_h264.tg` → `mfdecode.decode.mf_h264`
-- `mfdecode/exports/mf_nv12.tg` → `mf_h264`
-- `mfdecode/exports/mf_nv12.tg` → `mfdecode.pixels.mf_nv12`
+- `mf_com.tg` → `mfdecode.interop.mf_com`
+- `mf_h264.tg` → `mf_com`
+- `mf_h264.tg` → `mfdecode.decode.mf_h264`
+- `mf_nv12.tg` → `mf_h264`
+- `mf_nv12.tg` → `mfdecode.pixels.mf_nv12`
 - `mfdecode/__init__.tg` → `mfdecode.decode.mf_h264`
 - `mfdecode/__init__.tg` → `mfdecode.pixels.mf_nv12`

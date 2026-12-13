@@ -35,7 +35,7 @@ Save as `app.tg`, build with `daomai build app.tg --release -o app.exe`, then ru
 - [LICENSE-APACHE](LICENSE-APACHE)
 ## Source layout
 
-The main package is `mfdecode`. Use `from mfdecode import MfDecoder` for the package entry point. The function groups live in `mfdecode/interop/`, `mfdecode/decode/`, `mfdecode/pixels/`. The ZIP also exposes the existing import names through the compatibility entries in `mfdecode/exports/`. When building directly from a checkout, include the repo root and that exports directory in the search paths.
+The main package is `mfdecode`. Use `from mfdecode import MfDecoder` for the package entry point. The function groups live in `mfdecode/interop/`, `mfdecode/decode/`, `mfdecode/pixels/`. The ZIP also exposes the existing import names through the entry files at the repository root. When building directly from a checkout, include the repo root in the search paths.
 
 ## API reference
 
