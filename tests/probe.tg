@@ -1,7 +1,7 @@
 import mem
 from mf_com import hr_name
 from mf_h264 import MfFrame, mf_h264_open
-from mf_nv12 import MF_BT709, mf_yuv_coef
+from mf_nv12 import MF_BT709, mf_byte_at, mf_yuv_coef
 
 assert len(hr_name(0)) > 0
 coef = mf_yuv_coef(MF_BT709, False)
@@ -15,8 +15,8 @@ mem.write_u8(source + 2, 255)
 frame = MfFrame()
 frame.store(source, 3)
 mem.free(source)
-assert len(frame.data) == 3
-assert int(frame.data[0]) == 0 and int(frame.data[1]) == 128 and int(frame.data[2]) == 255
+assert len(frame.data) == 1    # packed: 8 bytes per word, little-endian
+assert mf_byte_at(frame.data, 0) == 0 and mf_byte_at(frame.data, 1) == 128 and mf_byte_at(frame.data, 2) == 255
 
 decoder = mf_h264_open(0, 0, False)
 opened = decoder.ok

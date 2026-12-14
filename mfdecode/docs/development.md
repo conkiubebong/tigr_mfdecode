@@ -30,6 +30,6 @@ daomai run --path . tests/probe.tg
 ```
 
 - `decode_frame.tg` decodes a synthetic 64x64 picture and checks the time stamp and all 6,144 I420 samples.
-- `probe.tg` checks decoder open and close and the frame buffer copy. It currently stops with `assertion failed`: it still expects `len(frame.data) == 3`, but `data` has been packed 8 bytes per `int` since commit 80a73f9, so the length is 1.
+- `probe.tg` checks decoder open and close and that `MfFrame.store` copies 3 bytes into one packed word, read back with `mf_byte_at`.
 
 See the [module map](../MODULE_MAP.md) for public names and import edges.
