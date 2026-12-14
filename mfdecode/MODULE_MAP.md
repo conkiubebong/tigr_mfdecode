@@ -2,11 +2,12 @@
 
 Generated from the current .tg source tree for **tigr-mfdecode**.
 
-- Distribution/import identifiers: `mf_com, mf_h264, mf_nv12`
+- Distribution/import identifiers: `mfdecode, mf_com, mf_h264, mf_nv12`
+- Paths below are relative to the repository root.
 
 ## Capabilities
 
-Install with `daomai install tigr-mfdecode`. Imports: `mfdecode`, `mf_com`, `mf_h264`, `mf_nv12`. No external Tigr packages. Uses the Windows Media Foundation H.264 transform, COM, `mem` and `fs`. See the [consumer example](README.md#install-and-import).
+Install with `daomai install tigr-mfdecode`. Imports: `mfdecode`, `mf_com`, `mf_h264`, `mf_nv12`. No external Tigr packages. Uses the Windows Media Foundation H.264 transform, COM, `mem` and `fs`. See the [decoding example](docs/decoding.md).
 
 | Task | Public API | Source owner |
 | --- | --- | --- |
@@ -108,6 +109,7 @@ The native consumer target is Windows x64. Feed complete H.264 access units and 
 - `mfdecode/decode/mf_h264.tg` — `set_input_type(self, w: int, h: int)`
 - `mfdecode/decode/mf_h264.tg` — `set_output_nv12(self)`
 - `mfdecode/decode/mf_h264.tg` — `store(self, ptr: int, n: int)`
+- `mfdecode/pixels/mf_nv12.tg` — `mf_byte_at(data: list[int], i: int)`
 - `mfdecode/pixels/mf_nv12.tg` — `mf_clamp255(v: int)`
 - `mfdecode/pixels/mf_nv12.tg` — `mf_fix(x: float)`
 - `mfdecode/pixels/mf_nv12.tg` — `mf_nv12_append_i420(f: MfFrame, out: list[int])`
@@ -138,3 +140,8 @@ The native consumer target is Windows x64. Feed complete H.264 access units and 
 - `mf_nv12.tg` → `mfdecode.pixels.mf_nv12`
 - `mfdecode/__init__.tg` → `mfdecode.decode.mf_h264`
 - `mfdecode/__init__.tg` → `mfdecode.pixels.mf_nv12`
+
+## Documentation and tests
+
+- [Documentation](docs/README.md)
+- Tests: `tests/probe.tg`, `tests/decode_frame.tg` (see [Development](docs/development.md)).
