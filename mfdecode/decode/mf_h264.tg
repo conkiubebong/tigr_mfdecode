@@ -413,14 +413,19 @@ class MfDecoder:
             hr = int(MFCreateMemoryBuffer(u32(size), out))
             if hr < 0:
                 return self.fail("MFCreateMemoryBuffer(output)", hr)
-            self.out_buffer = mem.read_u64(out)
+            output_buffer = mem.read_u64(out)
             hr = int(MFCreateSample(out))
             if hr < 0:
+                com_release(output_buffer)
                 return self.fail("MFCreateSample(output)", hr)
-            self.out_sample = mem.read_u64(out)
-            hr = com_call_p(self.out_sample, S_ADD_BUFFER, self.out_buffer)
+            output_sample = mem.read_u64(out)
+            hr = com_call_p(output_sample, S_ADD_BUFFER, output_buffer)
             if hr < 0:
+                com_release(output_sample)
+                com_release(output_buffer)
                 return self.fail("IMFSample::AddBuffer(output)", hr)
+            self.out_buffer = output_buffer
+            self.out_sample = output_sample
         return 0
 
     def release_out_sample(self) -> None:
