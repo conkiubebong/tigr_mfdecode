@@ -114,6 +114,27 @@ def check(w: int, h: int, cx: int, cy: int, stride: int, ch: int, seed: int):
             mf_nv12_to_argb_into(f, mf_yuv_coef(std, full), into, 3)
             assert same(into[3:], ra)
 
+def check_store_resize() -> None:
+    src = mem.alloc(24)
+    assert src != 0
+    try:
+        for i in range(24):
+            mem.write_u8(src + i, 100 + i)
+        frame = MfFrame()
+        packed = frame.data
+        for size in [24, 9, 17, 17, 0, 3]:
+            frame.store(src, size)
+            words = (size + 7) // 8
+            assert len(packed) == words
+            for j in range(size):
+                assert mf_byte_at(packed, j) == 100 + j
+            for j in range(size, words * 8):
+                assert mf_byte_at(packed, j) == 0
+    finally:
+        mem.free(src)
+
+
+check_store_resize()
 check(16, 16, 0, 0, 16, 16, 1)
 check(13, 9, 0, 0, 16, 10, 2)
 check(13, 9, 3, 1, 24, 12, 3)
