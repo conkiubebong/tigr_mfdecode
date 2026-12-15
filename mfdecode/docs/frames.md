@@ -53,7 +53,9 @@ def main() -> None:
 main()
 ```
 
-All the output functions **append** to the list you pass, so clear it between frames.
+All the output functions **append** to the list you pass, so clear it between frames (`list.clear()` keeps the capacity, so a reused list is about three times cheaper than a new one). `mf_nv12_to_argb_into(frame, coef, out, offset)` writes by index into a list you allocated once (`[0] * (width * height)`) and is the fastest form.
+
+`pull` overwrites `frame.data` in place when the new picture has the same size as the last one, so pass the same `MfFrame` for the whole stream and copy `data` if you need to keep a picture.
 
 ## Choosing coefficients
 

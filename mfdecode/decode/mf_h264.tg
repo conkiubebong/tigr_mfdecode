@@ -216,9 +216,16 @@ class MfFrame:
         """Copy `n` bytes from ptr into the frame's packed-word buffer.
         mem.address_of requires list[int] (8-byte elements, ONO-0491)."""
         words = (n + 7) // 8
-        buf: list[int] = [0] * words
-        mem.copy(mem.address_of(buf), ptr, n)
-        self.data = buf
+        if len(self.data) == words and words > 0:
+            # Same size as the previous picture: overwrite the buffer in
+            # place instead of allocating a new multi-megabyte list.
+            buf = self.data
+            buf[words - 1] = 0
+            mem.copy(mem.address_of(buf), ptr, n)
+            return
+        buf2: list[int] = [0] * words
+        mem.copy(mem.address_of(buf2), ptr, n)
+        self.data = buf2
 
 def mf_frame_store(f: MfFrame, ptr: int, n: int) -> None:
     f.store(ptr, n)
