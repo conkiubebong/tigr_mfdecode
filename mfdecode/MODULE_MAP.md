@@ -1,13 +1,13 @@
 # Module map
 
-Generated from the current .tg source tree for **tigr-mfdecode**.
+Generated from the current .tg source tree for **tigr_mfdecode**.
 
 - Distribution/import identifiers: `mfdecode, mf_com, mf_h264, mf_nv12`
 - Paths below are relative to the repository root.
 
 ## Capabilities
 
-Install with `daomai install tigr-mfdecode`. Imports: `mfdecode`, `mf_com`, `mf_h264`, `mf_nv12`. No external Tigr packages. Uses the Windows Media Foundation H.264 transform, COM, `mem` and `fs`. See the [decoding example](docs/decoding.md).
+Install with `daomai install tigr_mfdecode`. Imports: `mfdecode`, `mf_com`, `mf_h264`, `mf_nv12`. No external Tigr packages. Uses the Windows Media Foundation H.264 transform, COM, `mem` and `fs`. See the [decoding example](docs/decoding.md).
 
 | Task | Public API | Source owner |
 | --- | --- | --- |

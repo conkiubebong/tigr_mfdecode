@@ -1,5 +1,5 @@
 {
-  "name": "tigr-mfdecode",
+  "name": "tigr_mfdecode",
   "description": "Windows Media Foundation H.264 decoder bindings and NV12 conversion.",
   "latest": "v0.1.3",
   "versions": {

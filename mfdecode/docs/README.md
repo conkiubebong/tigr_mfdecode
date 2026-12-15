@@ -1,4 +1,4 @@
-# tigr-mfdecode documentation
+# tigr_mfdecode documentation
 
 - [Decoding H.264](decoding.md): open a decoder, push access units, pull frames, drain, flush and close.
 - [Frames and colour](frames.md): the `MfFrame` layout and conversion to I420, ARGB and PPM.

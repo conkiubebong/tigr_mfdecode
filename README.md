@@ -1,11 +1,11 @@
-# tigr-mfdecode
+# tigr_mfdecode
 
 H.264 decoding for native Windows x64 Tigr programs, using the decoder built into Windows (Media Foundation). Feed complete access units, pull NV12 frames, and convert them to I420, ARGB or PPM.
 
 ## Install
 
 ```
-daomai install tigr-mfdecode
+daomai install tigr_mfdecode
 ```
 
 No external Tigr packages. The host needs the Windows Media Foundation H.264 decoder.
