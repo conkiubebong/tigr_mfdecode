@@ -22,7 +22,7 @@ def check_frame(decoder: MfDecoder, access_unit: list[int]) -> None:
 
 
 # Annex B SPS, PPS and one IDR picture with sixteen Intra16x16 blocks.
-# Generated with tigr-h264's h264_testenc, using only DC prediction and
+# Generated with tigr_h264's h264_testenc, using only DC prediction and
 # zero residuals, so every luma and chroma sample is 128.
 access_unit: list[int] = [
     0, 0, 0, 1, 103, 66, 192, 30, 218, 16, 153,

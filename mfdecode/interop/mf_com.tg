@@ -1,4 +1,4 @@
-# tigr-mfdecode / mf_com.tg
+# tigr_mfdecode / mf_com.tg
 #
 # Small COM layer over Tigr's FFI (repos/tigr/docs/ffi.md, "COM objects"):
 # GUIDs packed into raw memory, IUnknown by slot, HRESULT helpers that return

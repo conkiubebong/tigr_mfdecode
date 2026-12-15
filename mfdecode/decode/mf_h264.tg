@@ -1,4 +1,4 @@
-# tigr-mfdecode / mf_h264.tg
+# tigr_mfdecode / mf_h264.tg
 #
 # H.264 decoding on Windows through the operating system's decoder: the Media
 # Foundation H.264 decoder transform (CLSID_CMSH264DecoderMFT), driven over

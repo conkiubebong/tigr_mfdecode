@@ -1,4 +1,4 @@
-# tigr-mfdecode / mf_nv12.tg
+# tigr_mfdecode / mf_nv12.tg
 #
 # NV12 -> separate Y/U/V planes (I420 order) and -> 32-bit 0xAARRGGBB pixels,
 # scalar reference code, plus a binary PPM (P6) writer.
