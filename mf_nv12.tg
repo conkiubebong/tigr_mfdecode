@@ -1,4 +1,4 @@
 # Compatibility entry for mf_nv12.
 from mf_h264 import MfFrame
 from mfdecode.pixels.mf_nv12 import MF_BT601, MF_BT709, MfYuvCoef, mf_fix, mf_yuv_coef, mf_clamp255, mf_byte_at, mf_nv12_planes, mf_nv12_append_i420
-from mfdecode.pixels.mf_nv12 import mf_nv12_to_argb, mf_ppm_bytes, mf_ppm_write
+from mfdecode.pixels.mf_nv12 import mf_nv12_to_argb, mf_nv12_to_argb_into, mf_unpack_into, mf_unpack_append, mf_argb_row, mf_ppm_bytes, mf_ppm_write

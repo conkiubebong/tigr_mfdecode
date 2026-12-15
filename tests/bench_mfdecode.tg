@@ -1,0 +1,168 @@
+# tigr_mfdecode / bench_mfdecode.tg
+#
+# Benchmark of the Media Foundation H.264 path and the NV12 converters.
+#     daomai run --path . tests/bench_mfdecode.tg -- <file.h264> [passes]
+# (or build with --release and run the .exe). The stream must be an Annex B
+# file with one slice per picture, Baseline/Main profile, no B pictures.
+# The output lists are cleared and reused between iterations, as the docs
+# advise, so the numbers do not include allocating a fresh list.
+# Prints ms per picture for push, pull (includes the frame copy), and for each
+# converter on the last decoded picture, and a CHECKSUM line (FNV-1a over all
+# decoded I420 samples and over the ARGB / PPM output of the last picture)
+# that must not change when the code is optimised.
+# Reference: ffmpeg -benchmark -threads 1 -i x.h264 -f null -
+
+import sys
+import time
+import fs
+from mf_h264 import MfDecoder, MfFrame, mf_h264_open, MF_PUSH_OK, MF_PULL_FRAME, MF_PULL_NEED_INPUT
+from mf_nv12 import MF_BT709, mf_yuv_coef, mf_nv12_planes, mf_nv12_append_i420, mf_nv12_to_argb, mf_ppm_bytes, mf_nv12_to_argb_into
+
+def fnv(h: int, v: int) -> int:
+    return ((h ^ v) * 16777619) & 0xFFFFFFFF
+
+def fnv_list(h: int, xs: list[int]) -> int:
+    for v in xs:
+        h = fnv(h, v)
+    return h
+
+def split_access_units(data: list[int], starts: list[int], ends: list[int]):
+    """One access unit per slice NAL (type 1 or 5), parameter sets attached
+    to the unit that follows them."""
+    n = len(data)
+    i = 0
+    cur_start = -1
+    unit_start = 0
+    nal_start = -1
+    while i + 3 < n:
+        if data[i] == 0 and data[i + 1] == 0 and data[i + 2] == 1:
+            if nal_start >= 0:
+                t = data[nal_start] & 31
+                if t == 1 or t == 5:
+                    starts.append(unit_start)
+                    ends.append(i)
+                    unit_start = i
+            nal_start = i + 3
+            i = i + 3
+        else:
+            i = i + 1
+    if nal_start >= 0:
+        starts.append(unit_start)
+        ends.append(n)
+
+def main():
+    path = sys.argv[1]
+    passes = 1
+    if len(sys.argv) > 2:
+        passes = int(sys.argv[2])
+    data: list[int] = fs.read_bytes(path)
+    starts: list[int] = []
+    ends: list[int] = []
+    split_access_units(data, starts, ends)
+    # keep the 3-byte start codes found at i as 4-byte-compatible: the
+    # decoder accepts both
+    hsh = 2166136261
+    frame = MfFrame()
+    t_push = 0.0
+    t_pull = 0.0
+    frames = 0
+    p = 0
+    while p < passes:
+        dec = mf_h264_open(0, 0, True)
+        if not dec.ok:
+            print("open failed: " + dec.err)
+            return
+        j = 0
+        while j < len(starts):
+            t0 = time.monotonic()
+            rc = dec.push_range(data, starts[j], ends[j], j * 333333)
+            t_push = t_push + (time.monotonic() - t0)
+            if rc != MF_PUSH_OK:
+                print("push failed " + str(rc) + " " + dec.err)
+                return
+            while True:
+                t0 = time.monotonic()
+                st = dec.pull(frame)
+                t_pull = t_pull + (time.monotonic() - t0)
+                if st != MF_PULL_FRAME:
+                    break
+                frames = frames + 1
+                if p == 0:
+                    i420: list[int] = []
+                    mf_nv12_append_i420(frame, i420)
+                    hsh = fnv_list(hsh, i420)
+            j = j + 1
+        dec.drain()
+        while dec.pull(frame) == MF_PULL_FRAME:
+            frames = frames + 1
+            if p == 0:
+                i420b: list[int] = []
+                mf_nv12_append_i420(frame, i420b)
+                hsh = fnv_list(hsh, i420b)
+        dec.close()
+        p = p + 1
+    per = frames // passes
+    print("pictures=" + str(per) + " " + str(frame.width) + "x" + str(frame.height))
+    print("push     ms/picture=" + str(t_push * 1000.0 / frames))
+    print("pull     ms/picture=" + str(t_pull * 1000.0 / frames))
+    n = 15
+    yp: list[int] = []
+    up: list[int] = []
+    vp: list[int] = []
+    io: list[int] = []
+    argb: list[int] = []
+    coef = mf_yuv_coef(MF_BT709, False)
+    ppm: list[int] = []
+    b_planes = 1000000.0
+    b_i420 = 1000000.0
+    b_argb = 1000000.0
+    b_ppm = 1000000.0
+    b_into = 1000000.0
+    abuf: list[int] = [0] * (frame.width * frame.height)
+    k = 0
+    while k < n:
+        yp.clear()
+        up.clear()
+        vp.clear()
+        t0 = time.monotonic()
+        mf_nv12_planes(frame, yp, up, vp)
+        t1 = time.monotonic() - t0
+        if t1 < b_planes:
+            b_planes = t1
+        io.clear()
+        t0 = time.monotonic()
+        mf_nv12_append_i420(frame, io)
+        t1 = time.monotonic() - t0
+        if t1 < b_i420:
+            b_i420 = t1
+        argb.clear()
+        t0 = time.monotonic()
+        mf_nv12_to_argb(frame, coef, argb)
+        t1 = time.monotonic() - t0
+        if t1 < b_argb:
+            b_argb = t1
+        t0 = time.monotonic()
+        mf_nv12_to_argb_into(frame, coef, abuf, 0)
+        t1 = time.monotonic() - t0
+        if t1 < b_into:
+            b_into = t1
+        t0 = time.monotonic()
+        ppm = mf_ppm_bytes(frame.width, frame.height, argb)
+        t1 = time.monotonic() - t0
+        if t1 < b_ppm:
+            b_ppm = t1
+        k = k + 1
+    print("planes   best ms/picture=" + str(b_planes * 1000.0))
+    print("i420     best ms/picture=" + str(b_i420 * 1000.0))
+    print("argb     best ms/picture=" + str(b_argb * 1000.0))
+    print("argb_into best ms/picture=" + str(b_into * 1000.0))
+    print("ppm      best ms/picture=" + str(b_ppm * 1000.0))
+    hsh = fnv_list(hsh, argb)
+    hsh = fnv_list(hsh, abuf)
+    hsh = fnv_list(hsh, ppm)
+    hsh = fnv_list(hsh, yp)
+    hsh = fnv_list(hsh, up)
+    hsh = fnv_list(hsh, vp)
+    print("CHECKSUM " + str(hsh))
+
+main()

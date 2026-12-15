@@ -3,7 +3,7 @@
 param([string]$Daomai = 'daomai')
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $fail = 0
-foreach ($test in 'tests/probe.tg', 'tests/decode_frame.tg') {
+foreach ($test in 'tests/probe.tg', 'tests/nv12_convert.tg', 'tests/decode_frame.tg') {
     Write-Host "== $test"
     & $Daomai run --path . $test
     if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $test (exit $LASTEXITCODE)"; $fail++ }

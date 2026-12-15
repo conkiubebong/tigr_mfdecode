@@ -1,0 +1,124 @@
+import mem
+from mf_h264 import MfFrame
+from mf_nv12 import MF_BT601, MF_BT709, mf_byte_at, mf_yuv_coef, mf_clamp255, mf_nv12_planes, mf_nv12_append_i420, mf_nv12_to_argb, mf_nv12_to_argb_into
+
+# The converters work on packed words and unpack eight bytes at a time. This
+# test compares them with the plain per-byte definition (mf_byte_at) for odd
+# sizes, odd crop offsets and strides that are not multiples of eight.
+
+def make_frame(w: int, h: int, cx: int, cy: int, stride: int, ch: int, seed: int) -> MfFrame:
+    n = stride * ch * 3 // 2
+    src = mem.alloc(n + 8)
+    s = seed
+    i = 0
+    while i < n:
+        s = (s * 1103515245 + 12345) & 0x7FFFFFFF
+        mem.write_u8(src + i, (s >> 16) & 255)
+        i = i + 1
+    f = MfFrame()
+    f.store(src, n)
+    mem.free(src)
+    f.width = w
+    f.height = h
+    f.coded_width = stride
+    f.coded_height = ch
+    f.stride = stride
+    f.crop_x = cx
+    f.crop_y = cy
+    return f
+
+def ref_planes(f: MfFrame, y: list[int], u: list[int], v: list[int]):
+    st = f.stride
+    cbase = st * f.coded_height
+    r = 0
+    while r < f.height:
+        x = 0
+        while x < f.width:
+            y.append(mf_byte_at(f.data, (f.crop_y + r) * st + f.crop_x + x))
+            x = x + 1
+        r = r + 1
+    cw = (f.width + 1) // 2
+    chh = (f.height + 1) // 2
+    r = 0
+    while r < chh:
+        crow = cbase + (f.crop_y // 2 + r) * st + (f.crop_x // 2) * 2
+        x = 0
+        while x < cw:
+            u.append(mf_byte_at(f.data, crow + 2 * x))
+            v.append(mf_byte_at(f.data, crow + 2 * x + 1))
+            x = x + 1
+        r = r + 1
+
+def ref_argb(f: MfFrame, standard: int, full: bool, out: list[int]):
+    c = mf_yuv_coef(standard, full)
+    st = f.stride
+    cbase = st * f.coded_height
+    r = 0
+    while r < f.height:
+        yy = f.crop_y + r
+        row = yy * st + f.crop_x
+        crow = cbase + (yy >> 1) * st
+        x = 0
+        while x < f.width:
+            xx = f.crop_x + x
+            yv = (mf_byte_at(f.data, row + x) - c.y_off) * c.y_mul
+            ci = crow + (xx >> 1) * 2
+            cb = mf_byte_at(f.data, ci) - 128
+            cr = mf_byte_at(f.data, ci + 1) - 128
+            rr = mf_clamp255((yv + c.cr_r * cr + 32768) >> 16)
+            gg = mf_clamp255((yv - c.cb_g * cb - c.cr_g * cr + 32768) >> 16)
+            bb = mf_clamp255((yv + c.cb_b * cb + 32768) >> 16)
+            out.append(0xFF000000 | (rr << 16) | (gg << 8) | bb)
+            x = x + 1
+        r = r + 1
+
+def same(a: list[int], b: list[int]) -> bool:
+    if len(a) != len(b):
+        return False
+    i = 0
+    while i < len(a):
+        if a[i] != b[i]:
+            return False
+        i = i + 1
+    return True
+
+def check(w: int, h: int, cx: int, cy: int, stride: int, ch: int, seed: int):
+    f = make_frame(w, h, cx, cy, stride, ch, seed)
+    ry: list[int] = []
+    ru: list[int] = []
+    rv: list[int] = []
+    ref_planes(f, ry, ru, rv)
+    y: list[int] = []
+    u: list[int] = []
+    v: list[int] = []
+    mf_nv12_planes(f, y, u, v)
+    assert same(y, ry) and same(u, ru) and same(v, rv)
+    i420: list[int] = []
+    mf_nv12_append_i420(f, i420)
+    want: list[int] = []
+    for b in ry:
+        want.append(b)
+    for b2 in ru:
+        want.append(b2)
+    for b3 in rv:
+        want.append(b3)
+    assert same(i420, want)
+    for std in [MF_BT601, MF_BT709]:
+        for full in [False, True]:
+            ra: list[int] = []
+            ref_argb(f, std, full, ra)
+            got: list[int] = []
+            mf_nv12_to_argb(f, mf_yuv_coef(std, full), got)
+            assert same(got, ra)
+            into: list[int] = [0] * (3 + w * h)
+            mf_nv12_to_argb_into(f, mf_yuv_coef(std, full), into, 3)
+            assert same(into[3:], ra)
+
+check(16, 16, 0, 0, 16, 16, 1)
+check(13, 9, 0, 0, 16, 10, 2)
+check(13, 9, 3, 1, 24, 12, 3)
+check(1, 1, 0, 0, 8, 2, 4)
+check(2, 2, 1, 1, 8, 4, 5)
+check(7, 5, 1, 0, 9, 6, 6)
+check(33, 17, 5, 3, 40, 20, 7)
+print("NV12 converters match the per-byte definition")

@@ -76,6 +76,54 @@ def mf_byte_at(data: list[int], i: int) -> int:
     """Extract byte i from a packed list[int] buffer (8 bytes per word, little-endian)."""
     return (data[i >> 3] >> ((i & 7) << 3)) & 0xff
 
+def mf_unpack_into(data: list[int], off: int, n: int, out: list[int], o: int) -> None:
+    """Unpack n bytes starting at byte `off` of a packed buffer into
+    out[o..o+n). Whole words are split with shifts (8 bytes per load)."""
+    i = off
+    end = off + n
+    while i < end and (i & 7) != 0:
+        out[o] = (data[i >> 3] >> ((i & 7) << 3)) & 0xff
+        o = o + 1
+        i = i + 1
+    while i + 8 <= end:
+        wv = data[i >> 3]
+        out[o] = wv & 0xff
+        out[o + 1] = (wv >> 8) & 0xff
+        out[o + 2] = (wv >> 16) & 0xff
+        out[o + 3] = (wv >> 24) & 0xff
+        out[o + 4] = (wv >> 32) & 0xff
+        out[o + 5] = (wv >> 40) & 0xff
+        out[o + 6] = (wv >> 48) & 0xff
+        out[o + 7] = (wv >> 56) & 0xff
+        o = o + 8
+        i = i + 8
+    while i < end:
+        out[o] = (data[i >> 3] >> ((i & 7) << 3)) & 0xff
+        o = o + 1
+        i = i + 1
+
+def mf_unpack_append(data: list[int], off: int, n: int, out: list[int]) -> None:
+    """Append n bytes starting at byte `off` of a packed buffer to `out`."""
+    i = off
+    end = off + n
+    while i < end and (i & 7) != 0:
+        out.append((data[i >> 3] >> ((i & 7) << 3)) & 0xff)
+        i = i + 1
+    while i + 8 <= end:
+        wv = data[i >> 3]
+        out.append(wv & 0xff)
+        out.append((wv >> 8) & 0xff)
+        out.append((wv >> 16) & 0xff)
+        out.append((wv >> 24) & 0xff)
+        out.append((wv >> 32) & 0xff)
+        out.append((wv >> 40) & 0xff)
+        out.append((wv >> 48) & 0xff)
+        out.append((wv >> 56) & 0xff)
+        i = i + 8
+    while i < end:
+        out.append((data[i >> 3] >> ((i & 7) << 3)) & 0xff)
+        i = i + 1
+
 def mf_nv12_planes(f: MfFrame, y: list[int], u: list[int], v: list[int]) -> None:
     """Append the visible picture's planes: `y` gets width*height bytes,
     `u` and `v` each ((width+1)/2)*((height+1)/2), row by row."""
@@ -83,54 +131,117 @@ def mf_nv12_planes(f: MfFrame, y: list[int], u: list[int], v: list[int]) -> None
     cbase = st * f.coded_height
     r = 0
     while r < f.height:
-        row = (f.crop_y + r) * st + f.crop_x
-        x = 0
-        while x < f.width:
-            y.append(mf_byte_at(f.data, row + x))
-            x = x + 1
+        mf_unpack_append(f.data, (f.crop_y + r) * st + f.crop_x, f.width, y)
         r = r + 1
     cw = (f.width + 1) // 2
     ch = (f.height + 1) // 2
+    row: list[int] = [0] * (2 * cw)
     r = 0
     while r < ch:
         crow = cbase + (f.crop_y // 2 + r) * st + (f.crop_x // 2) * 2
+        mf_unpack_into(f.data, crow, 2 * cw, row, 0)
         x = 0
         while x < cw:
-            u.append(mf_byte_at(f.data, crow + 2 * x))
-            v.append(mf_byte_at(f.data, crow + 2 * x + 1))
+            u.append(row[2 * x])
+            v.append(row[2 * x + 1])
             x = x + 1
         r = r + 1
 
 def mf_nv12_append_i420(f: MfFrame, out: list[int]) -> None:
     """Append the visible picture as I420: all Y, then all U, then all V."""
-    u: list[int] = []
-    v: list[int] = []
-    mf_nv12_planes(f, out, u, v)
-    for b in u:
-        out.append(b)
-    for b2 in v:
-        out.append(b2)
-
-def mf_nv12_to_argb(f: MfFrame, c: MfYuvCoef, out: list[int]) -> None:
-    """Append width*height pixels 0xAARRGGBB, row by row."""
     st = f.stride
     cbase = st * f.coded_height
     r = 0
     while r < f.height:
-        yy = f.crop_y + r
-        row = yy * st + f.crop_x
-        crow = cbase + (yy >> 1) * st
+        mf_unpack_append(f.data, (f.crop_y + r) * st + f.crop_x, f.width, out)
+        r = r + 1
+    cw = (f.width + 1) // 2
+    ch = (f.height + 1) // 2
+    row: list[int] = [0] * (2 * cw)
+    plane = 0
+    while plane < 2:
+        r = 0
+        while r < ch:
+            crow = cbase + (f.crop_y // 2 + r) * st + (f.crop_x // 2) * 2
+            mf_unpack_into(f.data, crow, 2 * cw, row, 0)
+            x = plane
+            while x < 2 * cw:
+                out.append(row[x])
+                x = x + 2
+            r = r + 1
+        plane = plane + 1
+
+def mf_argb_row(f: MfFrame, c: MfYuvCoef, r: int, ybuf: list[int], cbuf: list[int], out: list[int], o: int) -> None:
+    """Convert visible row r into out[o..o+width) as 0xAARRGGBB.
+    ybuf (width entries) and cbuf (width + 2 entries) are scratch."""
+    st = f.stride
+    yy = f.crop_y + r
+    mf_unpack_into(f.data, yy * st + f.crop_x, f.width, ybuf, 0)
+    cx0 = (f.crop_x >> 1) * 2
+    cn = ((f.crop_x + f.width - 1) >> 1) * 2 + 2 - cx0
+    mf_unpack_into(f.data, st * f.coded_height + (yy >> 1) * st + cx0, cn, cbuf, 0)
+    y_off = c.y_off
+    y_mul = c.y_mul
+    k_rr = c.cr_r
+    k_bg = c.cb_g
+    k_rg = c.cr_g
+    k_bb = c.cb_b
+    w = f.width
+    crop_x = f.crop_x
+    dr = 0
+    dg = 0
+    db = 0
+    x = 0
+    while x < w:
+        xx = crop_x + x
+        if x == 0 or (xx & 1) == 0:
+            ci = ((xx >> 1) * 2) - cx0
+            cb = cbuf[ci] - 128
+            cr = cbuf[ci + 1] - 128
+            dr = k_rr * cr + 32768
+            dg = 32768 - k_bg * cb - k_rg * cr
+            db = k_bb * cb + 32768
+        yv = (ybuf[x] - y_off) * y_mul
+        rr = (yv + dr) >> 16
+        gg = (yv + dg) >> 16
+        bb = (yv + db) >> 16
+        if rr < 0:
+            rr = 0
+        elif rr > 255:
+            rr = 255
+        if gg < 0:
+            gg = 0
+        elif gg > 255:
+            gg = 255
+        if bb < 0:
+            bb = 0
+        elif bb > 255:
+            bb = 255
+        out[o + x] = 0xFF000000 | (rr << 16) | (gg << 8) | bb
+        x = x + 1
+
+def mf_nv12_to_argb_into(f: MfFrame, c: MfYuvCoef, out: list[int], off: int) -> None:
+    """Write width*height pixels 0xAARRGGBB to out[off..], row by row. `out`
+    must hold at least off + width*height entries (no allocation per frame
+    when the caller reuses it)."""
+    ybuf: list[int] = [0] * f.width
+    cbuf: list[int] = [0] * (f.width + 2)
+    r = 0
+    while r < f.height:
+        mf_argb_row(f, c, r, ybuf, cbuf, out, off + r * f.width)
+        r = r + 1
+
+def mf_nv12_to_argb(f: MfFrame, c: MfYuvCoef, out: list[int]) -> None:
+    """Append width*height pixels 0xAARRGGBB, row by row."""
+    ybuf: list[int] = [0] * f.width
+    cbuf: list[int] = [0] * (f.width + 2)
+    rowbuf: list[int] = [0] * f.width
+    r = 0
+    while r < f.height:
+        mf_argb_row(f, c, r, ybuf, cbuf, rowbuf, 0)
         x = 0
         while x < f.width:
-            xx = f.crop_x + x
-            yv = (mf_byte_at(f.data, row + x) - c.y_off) * c.y_mul
-            ci = crow + (xx >> 1) * 2
-            cb = mf_byte_at(f.data, ci) - 128
-            cr = mf_byte_at(f.data, ci + 1) - 128
-            rr = mf_clamp255((yv + c.cr_r * cr + 32768) >> 16)
-            gg = mf_clamp255((yv - c.cb_g * cb - c.cr_g * cr + 32768) >> 16)
-            bb = mf_clamp255((yv + c.cb_b * cb + 32768) >> 16)
-            out.append(0xFF000000 | (rr << 16) | (gg << 8) | bb)
+            out.append(rowbuf[x])
             x = x + 1
         r = r + 1
 
