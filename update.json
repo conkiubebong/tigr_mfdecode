@@ -13,7 +13,7 @@
     "com",
     "hardware decode"
   ],
-  "latest": "v0.3.1",
+  "latest": "v0.3.2",
   "versions": {
     "v0.1.3": {
       "dependencies": {},
@@ -36,6 +36,12 @@
     "v0.3.1": {
       "url": "https://github.com/conkiubebong/tigr_mfdecode/releases/download/v0.3.1/tigr_mfdecode-v0.3.1.zip",
       "sha256": "0f13854f058f5775e32ce17b941ef23cf9e719c46d06d6fa4329c18eec794167",
+      "date": "2026-12-16",
+      "dependencies": {}
+    },
+    "v0.3.2": {
+      "url": "https://github.com/conkiubebong/tigr_mfdecode/releases/download/v0.3.2/tigr_mfdecode-v0.3.2.zip",
+      "sha256": "79a49a14f6805322f14c86b9d0db1ea402fdd919048b9aa9caa756fa39eb0b84",
       "date": "2026-12-16",
       "dependencies": {}
     }
