@@ -1,6 +1,10 @@
 {
   "name": "tigr_mfdecode",
   "description": "Windows Media Foundation H.264 decoder bindings and NV12 conversion.",
+  "summary": "H.264 decoding for Windows x64 through Media Foundation: feed access units, pull NV12 frames and convert them.",
+  "domain": "video-audio",
+  "use_when": "Hardware-decode H.264 on Windows x64; for portable pure-Tigr decoding use tigr_h264.",
+  "keywords": ["media foundation", "h264", "nv12", "video decoder", "windows", "com", "hardware decode"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.3": {
