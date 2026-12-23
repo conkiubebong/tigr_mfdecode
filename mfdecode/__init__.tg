@@ -1,3 +1,3 @@
 # Public entry point for tigr_mfdecode.
 from mfdecode.decode.mf_h264 import MfDecoder, MfFrame, mf_h264_open
-from mfdecode.pixels.mf_nv12 import mf_nv12_to_argb
+from mfdecode.pixels.mf_nv12 import mf_nv12_to_argb, mf_nv12_to_argb_smooth

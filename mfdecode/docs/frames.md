@@ -53,7 +53,9 @@ def main() -> None:
 main()
 ```
 
-All the output functions **append** to the list you pass, so clear it between frames (`list.clear()` keeps the capacity, so a reused list is about three times cheaper than a new one). `mf_nv12_to_argb_into(frame, coef, out, offset)` writes by index into a list you allocated once (`[0] * (width * height)`) and is the fastest form.
+All the output functions **append** to the list you pass, so clear it between frames (`list.clear()` keeps the capacity, so a reused list is about three times cheaper than a new one). `mf_nv12_to_argb_into(frame, coef, out, offset)` writes by index into a list you allocated once (`[0] * (width * height)`) and is the fastest of them.
+
+For display, `mf_nv12_to_argb_smooth(frame, address, threads)` writes BT.601 pixels with linearly filtered chroma straight to memory (`mem.address_of(pixels)`), using several threads for large pictures. It needs a compiled program (`daomai build`) and returns False for odd sizes.
 
 `pull` overwrites `frame.data` in place when the new picture has the same size as the last one, so pass the same `MfFrame` for the whole stream and copy `data` if you need to keep a picture.
 

@@ -15,6 +15,7 @@
 # results clamped to 0..255; alpha is 255.
 
 import fs
+import mem
 from mf_h264 import MfFrame
 
 MF_BT601: int = 601
@@ -266,3 +267,95 @@ def mf_ppm_bytes(w: int, h: int, px: list[int]) -> list[int]:
 def mf_ppm_write(path: str, w: int, h: int, px: list[int]) -> None:
     data = mf_ppm_bytes(w, h, px)
     fs.write_bytes(path, data)
+
+# --- smooth BT.601 conversion for display ------------------------------------
+# One pass from the packed NV12 frame to 0xFFRRGGBB with linearly filtered
+# chroma (what a GPU shader with linear texture sampling gives), split by rows
+# over several threads. Only raw memory is shared between the threads.
+
+def _mf_smooth_rows(luma_base: int, chroma_base: int, stride: int, w: int, h: int, dst: int, first: int, last: int) -> None:
+    cw: int = w >> 1
+    ch: int = h >> 1
+    for y in range(first, last):
+        cy: int = y >> 1
+        neighbor: int = cy + 1 if (y & 1) != 0 else cy - 1
+        neighbor = min(max(neighbor, 0), ch - 1)
+        here: int = chroma_base + cy * stride
+        near: int = chroma_base + neighbor * stride
+        # U and V of a vertical 3:1 blend, held in two 16-bit lanes.
+        current: int = (mem.read_u8(here) | (mem.read_u8(here + 1) << 16)) * 3 + (mem.read_u8(near) | (mem.read_u8(near + 1) << 16))
+        previous: int = current
+        luma: int = luma_base + y * stride
+        out: int = dst + y * w * 8
+        for col in range(cw):
+            nr: int = (col + 1 if col + 1 < cw else col) * 2
+            following: int = (mem.read_u8(here + nr) | (mem.read_u8(here + nr + 1) << 16)) * 3 + (mem.read_u8(near + nr) | (mem.read_u8(near + nr + 1) << 16))
+            center: int = current * 3
+
+            mixed: int = center + previous
+            u: int = (mixed & 65535) - 2040
+            v: int = (mixed >> 16) - 2040
+            level: int = ((mem.read_u8(luma) - 16) * 76309 + 32768) << 4
+            r: int = min(max((level + 104597 * v) >> 20, 0), 255)
+            g: int = min(max((level - 25675 * u - 53279 * v) >> 20, 0), 255)
+            b: int = min(max((level + 132201 * u) >> 20, 0), 255)
+            mem.write_u64(out, 0xFF000000 | (r << 16) | (g << 8) | b)
+
+            mixed = center + following
+            u = (mixed & 65535) - 2040
+            v = (mixed >> 16) - 2040
+            level = ((mem.read_u8(luma + 1) - 16) * 76309 + 32768) << 4
+            r = min(max((level + 104597 * v) >> 20, 0), 255)
+            g = min(max((level - 25675 * u - 53279 * v) >> 20, 0), 255)
+            b = min(max((level + 132201 * u) >> 20, 0), 255)
+            mem.write_u64(out + 8, 0xFF000000 | (r << 16) | (g << 8) | b)
+
+            previous = current
+            current = following
+            luma += 2
+            out += 16
+
+
+@callback("C")
+def _mf_smooth_thread(job: int) -> int:
+    _mf_smooth_rows(mem.read_u64(job), mem.read_u64(job + 8), mem.read_u64(job + 16), mem.read_u64(job + 24), mem.read_u64(job + 32), mem.read_u64(job + 40), mem.read_u64(job + 48), mem.read_u64(job + 56))
+    return 0
+
+
+def mf_nv12_to_argb_smooth(f: MfFrame, dst: int, threads: int) -> bool:
+    """Write the visible picture as width*height 0xFFRRGGBB pixels (BT.601
+    limited range, linear chroma), one 8-byte int each, starting at address
+    `dst` (for a list[int]: mem.address_of(pixels) + offset * 8).
+
+    `threads` is the most to use; small pictures use fewer. False, with nothing
+    written, for an empty or odd-sized picture or an odd crop offset."""
+    w: int = f.width
+    h: int = f.height
+    if w <= 0 or h <= 0 or (w & 1) != 0 or (h & 1) != 0 or (f.crop_x & 1) != 0 or (f.crop_y & 1) != 0:
+        return False
+    base: int = mem.address_of(f.data)
+    luma: int = base + f.crop_y * f.stride + f.crop_x
+    chroma: int = base + f.stride * f.coded_height + (f.crop_y // 2) * f.stride + f.crop_x
+    # A thread is worth its start-up cost from about 100 000 pixels.
+    n: int = max(1, min(threads, min(16, w * h // 100000)))
+    if n == 1:
+        _mf_smooth_rows(luma, chroma, f.stride, w, h, dst, 0, h)
+        return True
+    jobs: int = mem.alloc(64 * n)
+    handles: list[int] = []
+    for i in range(n):
+        job: int = jobs + i * 64
+        values: list[int] = [luma, chroma, f.stride, w, h, dst, h * i // n, h * (i + 1) // n]
+        for k in range(8):
+            mem.write_u64(job + k * 8, values[k])
+        if i > 0:
+            handle: int = mem.thread_create(callback_address(_mf_smooth_thread), job)
+            if handle == 0:
+                _mf_smooth_thread(job)
+            else:
+                handles.append(handle)
+    _mf_smooth_rows(luma, chroma, f.stride, w, h, dst, 0, h // n)
+    for handle in handles:
+        mem.thread_join(handle)
+    mem.free(jobs)
+    return True

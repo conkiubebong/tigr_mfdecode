@@ -1,0 +1,79 @@
+import mem
+from mf_h264 import MfFrame
+from mf_nv12 import mf_byte_at, mf_nv12_to_argb_smooth
+
+# Compares the threaded converter with the per-pixel definition: BT.601 limited
+# range, chroma filtered 3:1 toward the neighbouring sample on both axes.
+
+def make_frame(w: int, h: int, cx: int, cy: int, stride: int, ch: int) -> MfFrame:
+    n = stride * ch * 3 // 2
+    src = mem.alloc(n + 8)
+    s = 7
+    for i in range(n):
+        s = (s * 1103515245 + 12345) & 0x7FFFFFFF
+        mem.write_u8(src + i, (s >> 16) & 255)
+    f = MfFrame()
+    f.store(src, n)
+    mem.free(src)
+    f.width = w
+    f.height = h
+    f.coded_width = stride
+    f.coded_height = ch
+    f.stride = stride
+    f.crop_x = cx
+    f.crop_y = cy
+    return f
+
+def chroma(f: MfFrame, x: int, y: int, plane: int) -> int:
+    cx = min(max(x, 0), f.width // 2 - 1)
+    cy = min(max(y, 0), f.height // 2 - 1)
+    at = f.stride * f.coded_height + (f.crop_y // 2 + cy) * f.stride + f.crop_x + 2 * cx + plane
+    return mf_byte_at(f.data, at)
+
+def expected(f: MfFrame, x: int, y: int) -> int:
+    cx = x // 2
+    cy = y // 2
+    nx = cx + (1 if x % 2 == 1 else -1)
+    ny = cy + (1 if y % 2 == 1 else -1)
+    mixed: list[int] = []
+    for plane in range(2):
+        near = chroma(f, cx, cy, plane) * 3 + chroma(f, cx, ny, plane)
+        far = chroma(f, nx, cy, plane) * 3 + chroma(f, nx, ny, plane)
+        mixed.append(near * 3 + far)
+    u = mixed[0] - 2040
+    v = mixed[1] - 2040
+    level = ((mf_byte_at(f.data, (f.crop_y + y) * f.stride + f.crop_x + x) - 16) * 76309 + 32768) << 4
+    r = min(max((level + 104597 * v) >> 20, 0), 255)
+    g = min(max((level - 25675 * u - 53279 * v) >> 20, 0), 255)
+    b = min(max((level + 132201 * u) >> 20, 0), 255)
+    return 0xFF000000 | (r << 16) | (g << 8) | b
+
+def check(w: int, h: int, cx: int, cy: int, stride: int, ch: int, threads: int) -> int:
+    f = make_frame(w, h, cx, cy, stride, ch)
+    out: list[int] = [0] * (w * h + 2)
+    if not mf_nv12_to_argb_smooth(f, mem.address_of(out) + 8, threads):
+        print("refused", w, h)
+        return 1
+    bad = 0
+    for y in range(h):
+        for x in range(w):
+            if out[1 + y * w + x] != expected(f, x, y):
+                bad += 1
+    if out[0] != 0 or out[w * h + 1] != 0:
+        print("wrote outside the picture", w, h, threads)
+        return 1
+    if bad != 0:
+        print("differs", w, h, threads, bad)
+        return 1
+    return 0
+
+def main() -> None:
+    failed = check(2, 2, 0, 0, 8, 2, 1)
+    failed += check(30, 18, 2, 4, 48, 32, 4)
+    failed += check(640, 360, 0, 0, 640, 368, 8)
+    failed += check(721, 2, 0, 0, 736, 2, 1) - 1
+    print("nv12_smooth failed", failed)
+    if failed != 0:
+        raise RuntimeError("nv12_smooth")
+
+main()
