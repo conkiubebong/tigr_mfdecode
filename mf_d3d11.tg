@@ -1,0 +1,2 @@
+# Compatibility entry for mf_d3d11.
+from mfdecode.interop.mf_d3d11 import MfGpu, mf_gpu_open

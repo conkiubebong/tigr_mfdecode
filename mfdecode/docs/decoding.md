@@ -107,3 +107,20 @@ These are public but normally only used by the decoder itself.
 | `MFCreateMediaType(out: int) -> i32`, `MFCreateSample(out: int) -> i32`, `MFCreateMemoryBuffer(max_length: u32, out: int) -> i32` | the Windows calls in `mfplat.dll` |
 
 `mf_h264` also exposes the constants used by those internals: the vtable slots (`T_*`, `A_*`, `S_*`, `B_*`), the `MFT_MESSAGE_*` and `MFT_OUTPUT_STREAM_*` values and the GUID table indexes (`G_*`). Their values are in [`mfdecode/decode/mf_h264.tg`](../decode/mf_h264.tg).
+
+## Decoding on the graphics card (`mf_d3d11`)
+
+`mf_gpu_open()` returns an `MfGpu` (`ok`, `err`, `manager`). Pass `manager` to
+`mf_h264_open_into(..., manager)` to decode on the card (`MfDecoder.hardware`).
+Frames arrive in system memory as with CPU decoding. Close every decoder before
+`MfGpu.close()`. Older cards can be slower per picture than the CPU; measure.
+
+## Many streams at once (`mf_batch`)
+
+`MfBatch` decodes, and optionally converts, many CPU streams on several threads:
+`clear()`, then per stream `begin(dec, frame)`, `unit(bytes, pts)`,
+`output(job, address)`; `run(threads)`; read `pictures(job)` and `status(job)`.
+`begin` refuses a stream that has no picture yet; decode it with push/pull. A
+negative status usually means the picture size changed: the output format is
+already agreed on, so flush and start again from a keyframe with push/pull.
+Needs a compiled program (`daomai build`), not `daomai run`.

@@ -1,0 +1,80 @@
+import mem
+from mf_h264 import MfDecoder, MfFrame, MF_PULL_FRAME, MF_PUSH_OK, mf_h264_open_into, mf_runtime_start
+from mf_nv12 import mf_nv12_to_argb_smooth
+from mf_batch import MfBatch
+
+# Six streams of the 64x64 flat-grey IDR picture, decoded on several threads.
+
+def main() -> None:
+    access_unit: list[int] = [
+        0, 0, 0, 1, 103, 66, 192, 30, 218, 16, 153,
+        0, 0, 0, 1, 104, 206, 60, 128,
+        0, 0, 0, 1, 101, 184, 74,
+        39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 39, 128,
+    ]
+    assert mf_runtime_start() >= 0
+    decs: list[MfDecoder] = []
+    frames: list[MfFrame] = []
+    batch = MfBatch()
+    for i in range(6):
+        d = MfDecoder()
+        mf_h264_open_into(d, 64, 64, True)
+        assert d.ok
+        decs.append(d)
+        frames.append(MfFrame())
+        assert not batch.begin(d, frames[i])
+        assert d.push(access_unit, 1) == MF_PUSH_OK
+        if d.pull(frames[i]) != MF_PULL_FRAME:
+            assert d.drain() == 0
+            assert d.pull(frames[i]) == MF_PULL_FRAME
+            assert d.flush() == 0
+    want: list[int] = [0] * (64 * 64)
+    assert mf_nv12_to_argb_smooth(frames[0], mem.address_of(want), 1)
+    for turn in range(20):
+        batch.clear()
+        out: list[list[int]] = []
+        for i in range(6):
+            assert batch.begin(decs[i], frames[i])
+            batch.unit(access_unit, turn * 10 + 2)
+            batch.unit(access_unit, turn * 10 + 3)
+            pixels: list[int] = [0] * (64 * 64 + 1)
+            out.append(pixels)
+            assert batch.output(i, mem.address_of(out[i]))
+        batch.run(4)
+        for j in range(6):
+            assert batch.status(j) == 0
+            assert batch.pictures(j) >= 1
+            assert out[j][64 * 64] == 0
+            assert out[j][0:64 * 64] == want
+            assert frames[j].pts == turn * 10 + 3
+    # The phone rotates: a 128x64 picture arrives inside a parallel pass.
+    wide: list[int] = [
+        0, 0, 0, 1, 103, 66, 192, 30, 218, 8, 38, 64,
+        0, 0, 0, 1, 104, 206, 60, 128,
+        0, 0, 0, 1, 101, 184, 74,
+    ]
+    for i in range(32):
+        wide.append(39)
+    wide.append(128)
+    batch.clear()
+    assert batch.begin(decs[0], frames[0])
+    batch.unit(wide, 5000)
+    batch.run(2)
+    assert batch.status(0) < 0
+    # The caller starts over from the keyframe, one unit at a time.
+    assert not batch.begin(decs[0], frames[0])
+    assert decs[0].flush() == 0
+    assert decs[0].push(wide, 5001) == MF_PUSH_OK
+    if decs[0].pull(frames[0]) != MF_PULL_FRAME:
+        assert decs[0].drain() == 0
+        assert decs[0].pull(frames[0]) == MF_PULL_FRAME
+    assert frames[0].width == 128 and frames[0].height == 64
+    big: list[int] = [0] * (128 * 64)
+    assert mf_nv12_to_argb_smooth(frames[0], mem.address_of(big), 1)
+    assert big == [want[0]] * (128 * 64)
+    batch.close()
+    for d2 in decs:
+        d2.close()
+    print("parallel batch decoded and converted 6 streams")
+
+main()

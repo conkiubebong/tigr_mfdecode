@@ -273,7 +273,9 @@ def mf_ppm_write(path: str, w: int, h: int, px: list[int]) -> None:
 # chroma (what a GPU shader with linear texture sampling gives), split by rows
 # over several threads. Only raw memory is shared between the threads.
 
-def _mf_smooth_rows(luma_base: int, chroma_base: int, stride: int, w: int, h: int, dst: int, first: int, last: int) -> None:
+def mf_smooth_rows(luma_base: int, chroma_base: int, stride: int, w: int, h: int, dst: int, first: int, last: int) -> None:
+    """Rows [first, last) of an even-sized picture: the worker behind
+    mf_nv12_to_argb_smooth, raw addresses only."""
     cw: int = w >> 1
     ch: int = h >> 1
     for y in range(first, last):
@@ -318,7 +320,7 @@ def _mf_smooth_rows(luma_base: int, chroma_base: int, stride: int, w: int, h: in
 
 @callback("C")
 def _mf_smooth_thread(job: int) -> int:
-    _mf_smooth_rows(mem.read_u64(job), mem.read_u64(job + 8), mem.read_u64(job + 16), mem.read_u64(job + 24), mem.read_u64(job + 32), mem.read_u64(job + 40), mem.read_u64(job + 48), mem.read_u64(job + 56))
+    mf_smooth_rows(mem.read_u64(job), mem.read_u64(job + 8), mem.read_u64(job + 16), mem.read_u64(job + 24), mem.read_u64(job + 32), mem.read_u64(job + 40), mem.read_u64(job + 48), mem.read_u64(job + 56))
     return 0
 
 
@@ -339,7 +341,7 @@ def mf_nv12_to_argb_smooth(f: MfFrame, dst: int, threads: int) -> bool:
     # A thread is worth its start-up cost from about 100 000 pixels.
     n: int = max(1, min(threads, min(16, w * h // 100000)))
     if n == 1:
-        _mf_smooth_rows(luma, chroma, f.stride, w, h, dst, 0, h)
+        mf_smooth_rows(luma, chroma, f.stride, w, h, dst, 0, h)
         return True
     jobs: int = mem.alloc(64 * n)
     handles: list[int] = []
@@ -354,7 +356,7 @@ def mf_nv12_to_argb_smooth(f: MfFrame, dst: int, threads: int) -> bool:
                 _mf_smooth_thread(job)
             else:
                 handles.append(handle)
-    _mf_smooth_rows(luma, chroma, f.stride, w, h, dst, 0, h // n)
+    mf_smooth_rows(luma, chroma, f.stride, w, h, dst, 0, h // n)
     for handle in handles:
         mem.thread_join(handle)
     mem.free(jobs)

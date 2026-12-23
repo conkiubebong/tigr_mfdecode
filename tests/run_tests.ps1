@@ -9,12 +9,14 @@ foreach ($test in 'tests/probe.tg', 'tests/nv12_convert.tg', 'tests/decode_frame
     if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $test (exit $LASTEXITCODE)"; $fail++ }
 }
 # Threads need a compiled program: `daomai run` cannot start them.
-Write-Host '== tests/nv12_smooth.tg'
-$exe = Join-Path ([IO.Path]::GetTempPath()) "nv12_smooth_$PID.exe"
-& $Daomai build tests/nv12_smooth.tg --path . --release -o $exe
+foreach ($name in 'nv12_smooth', 'batch_decode') {
+Write-Host "== tests/$name.tg"
+$exe = Join-Path ([IO.Path]::GetTempPath()) "${name}_$PID.exe"
+& $Daomai build "tests/$name.tg" --path . --release -o $exe
 if ($LASTEXITCODE -eq 0) { & $exe }
-if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: tests/nv12_smooth.tg (exit $LASTEXITCODE)"; $fail++ }
+if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: tests/$name.tg (exit $LASTEXITCODE)"; $fail++ }
 Remove-Item -Force -ErrorAction SilentlyContinue $exe
+}
 if ($fail) { Write-Host "$fail test(s) failed"; exit 1 }
 Write-Host 'tigr_mfdecode: all tests passed'
 exit 0

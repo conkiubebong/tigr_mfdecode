@@ -1,0 +1,85 @@
+# tigr_mfdecode / mf_d3d11.tg
+#
+# The one Direct3D 11 device the hardware decoders share, wrapped in the DXGI
+# device manager Media Foundation wants. Open it once per process and hand
+# `manager` to mf_h264_open_into; `ok` is False on a machine without a video
+# capable GPU driver, where the decoders run on the CPU.
+#
+# ID3D10Multithread: IUnknown 0-2, Enter 3, Leave 4, SetMultithreadProtected 5.
+# IMFDXGIDeviceManager: IUnknown 0-2, ... ResetDevice 7.
+
+import mem
+from mf_com import com_release, com_qi, com_call_u, com_call_pu, guid_write, hr_name
+
+@extern("C", dll="d3d11.dll")
+def D3D11CreateDevice(adapter: int, driver_type: u32, software: int, flags: u32, levels: int, level_count: u32, sdk: u32, device: int, level: int, context: int) -> i32:
+    pass
+
+@extern("C", dll="mfplat.dll")
+def MFCreateDXGIDeviceManager(token: int, manager: int) -> i32:
+    pass
+
+_D3D_DRIVER_HARDWARE: int = 1
+_D3D11_FLAGS: int = 0x20 | 0x800     # BGRA_SUPPORT | VIDEO_SUPPORT
+_D3D11_SDK: int = 7
+_MT_SET_PROTECTED: int = 5
+_MGR_RESET_DEVICE: int = 7
+
+
+class MfGpu:
+    ok: bool
+    err: str
+    device: int
+    context: int
+    manager: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.err = ""
+        self.device = 0
+        self.context = 0
+        self.manager = 0
+
+    def close(self) -> None:
+        """Release after every decoder using it is closed."""
+        if self.manager != 0:
+            com_release(self.manager)
+            self.manager = 0
+        if self.context != 0:
+            com_release(self.context)
+            self.context = 0
+        if self.device != 0:
+            com_release(self.device)
+            self.device = 0
+        self.ok = False
+
+
+def mf_gpu_open() -> MfGpu:
+    """Needs COM and Media Foundation started (mf_runtime_start)."""
+    g = MfGpu()
+    scratch = mem.alloc(64)
+    mem.fill(scratch, 0, 64)
+    hr = int(D3D11CreateDevice(0, u32(_D3D_DRIVER_HARDWARE), 0, u32(_D3D11_FLAGS), 0, u32(0), u32(_D3D11_SDK), scratch, 0, scratch + 8))
+    if hr < 0:
+        g.err = "D3D11CreateDevice failed: " + hr_name(hr)
+        mem.free(scratch)
+        return g
+    g.device = mem.read_u64(scratch)
+    g.context = mem.read_u64(scratch + 8)
+    # Media Foundation calls the device from its own threads.
+    guid_write(scratch + 16, 0x9B7E4E00, 0x342C, 0x4106, 0xA19F4F27, 0x04F689F0)
+    if com_qi(g.device, scratch + 16, scratch + 32) >= 0:
+        mt = mem.read_u64(scratch + 32)
+        com_call_u(mt, _MT_SET_PROTECTED, 1)
+        com_release(mt)
+    hr = int(MFCreateDXGIDeviceManager(scratch + 40, scratch + 48))
+    if hr >= 0:
+        g.manager = mem.read_u64(scratch + 48)
+        hr = com_call_pu(g.manager, _MGR_RESET_DEVICE, g.device, mem.read_u32(scratch + 40))
+    if hr < 0:
+        g.err = "DXGI device manager failed: " + hr_name(hr)
+        g.close()
+    else:
+        g.ok = True
+    mem.free(scratch)
+    return g

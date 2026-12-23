@@ -1,0 +1,318 @@
+# tigr_mfdecode / mf_batch.tg
+#
+# Decode access units of many streams at once. Tigr values must not be shared
+# between threads, so the calling thread lays every job out in raw memory, the
+# workers touch only that memory and COM pointers, and the calling thread reads
+# the results back after joining them.
+#
+#   batch.clear()
+#   batch.begin(dec, frame)          # False: decode this stream with push/pull
+#   batch.unit(bytes, pts)           # one or more, in decode order
+#   batch.run(threads)
+#   batch.pictures(job)              # >0: `frame` holds the newest picture
+#
+# A stream is only taken once its decoder has produced a picture (the output
+# format is then known). A format change stops that job: `status(job)` is the
+# failing HRESULT and the caller flushes and restarts at a keyframe.
+
+import mem
+from mf_com import com_method, com_release, com_call_p, com_call_q, com_call_x, com_call_u, com_call_ppp, com_call_upu, com_call_uupp, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_E_NOTACCEPTING
+from mf_h264 import MfDecoder, MfFrame, MFCreateMemoryBuffer, MFCreateSample
+from mfdecode.pixels.mf_nv12 import mf_smooth_rows
+
+# Job record, 8-byte fields.
+_J_MFT: int = 0
+_J_SAMPLE: int = 8        # caller-allocated output sample
+_J_BUFFER: int = 16       # its media buffer
+_J_DATA: int = 24         # frame storage
+_J_NEED: int = 32         # bytes of one picture
+_J_UNITS: int = 40        # address of the unit table: (address, length, pts) each
+_J_COUNT: int = 48
+_J_PICTURES: int = 56
+_J_STATUS: int = 64
+_J_PTS: int = 72
+_J_SCRATCH: int = 80      # 80 bytes: MFT_OUTPUT_DATA_BUFFER and out slots
+_J_DST: int = 160         # ARGB pixels to write, 0 for none
+_J_LUMA: int = 168        # offsets of the visible picture in the frame data
+_J_CHROMA: int = 176
+_J_STRIDE: int = 184
+_J_W: int = 192
+_J_H: int = 200
+_JOB_BYTES: int = 208
+_UNIT_BYTES: int = 24
+
+_ODB: int = 0             # inside the scratch: 32 bytes
+_SLOT: int = 32
+_LEN: int = 40
+_TIME: int = 48
+_STAT: int = 56
+
+_PROCESS_INPUT: int = 24
+_PROCESS_OUTPUT: int = 25
+_SAMPLE_GET_TIME: int = 35
+_SAMPLE_SET_TIME: int = 36
+_BUFFER_LOCK: int = 3
+_BUFFER_UNLOCK: int = 4
+_BUFFER_SET_LENGTH: int = 6
+_SAMPLE_ADD_BUFFER: int = 42
+
+
+def _pull_all(job: int) -> int:
+    """Take every picture that is ready into the job's frame. 0 or a HRESULT."""
+    mft: int = mem.read_u64(job + _J_MFT)
+    s: int = job + _J_SCRATCH
+    while True:
+        mem.fill(s + _ODB, 0, 32)
+        com_call_u(mem.read_u64(job + _J_BUFFER), _BUFFER_SET_LENGTH, 0)
+        mem.write_u64(s + _ODB + 8, mem.read_u64(job + _J_SAMPLE))
+        mem.write_u64(s + _STAT, 0)
+        hr: int = com_call_uupp(mft, _PROCESS_OUTPUT, 0, 1, s + _ODB, s + _STAT)
+        events: int = mem.read_u64(s + _ODB + 24)
+        if events != 0:
+            com_release(events)
+        if hr == MF_E_TRANSFORM_NEED_MORE_INPUT:
+            return 0
+        if hr < 0:
+            return hr
+        buffer: int = mem.read_u64(job + _J_BUFFER)
+        hr = com_call_ppp(buffer, _BUFFER_LOCK, s + _SLOT, 0, s + _LEN)
+        if hr < 0:
+            return hr
+        need: int = mem.read_u64(job + _J_NEED)
+        if mem.read_u32(s + _LEN) < need:
+            com_call_x(buffer, _BUFFER_UNLOCK)
+            return -2147467259
+        mem.copy(mem.read_u64(job + _J_DATA), mem.read_u64(s + _SLOT), need)
+        com_call_x(buffer, _BUFFER_UNLOCK)
+        mem.write_u64(s + _TIME, 0)
+        com_call_p(mem.read_u64(job + _J_SAMPLE), _SAMPLE_GET_TIME, s + _TIME)
+        mem.write_u64(job + _J_PTS, mem.read_u64(s + _TIME))
+        mem.write_u64(job + _J_PICTURES, mem.read_u64(job + _J_PICTURES) + 1)
+    return 0
+
+
+def _push(job: int, data: int, n: int, pts: int) -> int:
+    s: int = job + _J_SCRATCH
+    hr: int = int(MFCreateMemoryBuffer(u32(n), s + _SLOT))
+    if hr < 0:
+        return hr
+    buffer: int = mem.read_u64(s + _SLOT)
+    hr = com_call_ppp(buffer, _BUFFER_LOCK, s + _SLOT, 0, 0)
+    if hr >= 0:
+        mem.copy(mem.read_u64(s + _SLOT), data, n)
+        com_call_x(buffer, _BUFFER_UNLOCK)
+        hr = com_call_u(buffer, _BUFFER_SET_LENGTH, n)
+    sample: int = 0
+    if hr >= 0:
+        hr = int(MFCreateSample(s + _SLOT))
+        if hr >= 0:
+            sample = mem.read_u64(s + _SLOT)
+            hr = com_call_p(sample, _SAMPLE_ADD_BUFFER, buffer)
+        if hr >= 0:
+            hr = com_call_q(sample, _SAMPLE_SET_TIME, pts)
+    if hr >= 0:
+        mft: int = mem.read_u64(job + _J_MFT)
+        hr = com_call_upu(mft, _PROCESS_INPUT, 0, sample, 0)
+        if hr == MF_E_NOTACCEPTING:
+            hr = _pull_all(job)
+            if hr >= 0:
+                hr = com_call_upu(mft, _PROCESS_INPUT, 0, sample, 0)
+    if sample != 0:
+        com_release(sample)
+    com_release(buffer)
+    return hr
+
+
+def _run_job(job: int) -> None:
+    units: int = mem.read_u64(job + _J_UNITS)
+    for i in range(mem.read_u64(job + _J_COUNT)):
+        u: int = units + i * _UNIT_BYTES
+        hr: int = _push(job, mem.read_u64(u), mem.read_u64(u + 8), mem.read_u64(u + 16))
+        if hr >= 0:
+            hr = _pull_all(job)
+        if hr < 0:
+            mem.write_u64(job + _J_STATUS, hr)
+            return
+    dst: int = mem.read_u64(job + _J_DST)
+    if dst != 0 and mem.read_u64(job + _J_PICTURES) > 0:
+        data: int = mem.read_u64(job + _J_DATA)
+        h: int = mem.read_u64(job + _J_H)
+        mf_smooth_rows(data + mem.read_u64(job + _J_LUMA), data + mem.read_u64(job + _J_CHROMA), mem.read_u64(job + _J_STRIDE), mem.read_u64(job + _J_W), h, dst, 0, h)
+
+
+@callback("C")
+def _batch_worker(state: int) -> int:
+    # state: next job index (atomic), job count, job table address.
+    count: int = mem.read_u64(state + 8)
+    table: int = mem.read_u64(state + 16)
+    while True:
+        i: int = mem.atomic_add(state, 1)
+        if i >= count:
+            return 0
+        _run_job(table + i * _JOB_BYTES)
+    return 0
+
+
+class MfBatch:
+    jobs: int
+    capacity: int
+    n: int
+    state: int
+    arena: int
+    arena_size: int
+    arena_used: int
+    units: list[int]          # (arena offset, length, pts) triples of all jobs
+    first: list[int]          # per job: index of its first unit triple
+    frames: list[MfFrame]
+    decoders: list[MfDecoder]
+
+    def __init__(self) -> None:
+        self.jobs = 0
+        self.capacity = 0
+        self.n = 0
+        self.state = mem.alloc(24)
+        self.arena = 0
+        self.arena_size = 0
+        self.arena_used = 0
+        self.units = []
+        self.first = []
+        self.frames = []
+        self.decoders = []
+
+    def clear(self) -> None:
+        self.n = 0
+        self.arena_used = 0
+        self.units.clear()
+        self.first.clear()
+        self.frames.clear()
+        self.decoders.clear()
+
+    def begin(self, dec: MfDecoder, frame: MfFrame) -> bool:
+        """Open a job for `dec`; its units follow. False when this stream has
+        to go through push/pull (no picture yet, or hardware decoding)."""
+        if not dec.ok or dec.hardware or dec.provides_samples or dec.out_sample == 0 or dec.frames_out == 0:
+            return False
+        need: int = dec.stride * dec.height * 3 // 2
+        if need <= 0 or len(frame.data) != (need + 7) // 8:
+            return False
+        if self.n == self.capacity:
+            grown: int = max(16, self.capacity * 2)
+            table: int = mem.alloc(grown * _JOB_BYTES)
+            if self.jobs != 0:
+                mem.copy(table, self.jobs, self.n * _JOB_BYTES)
+                mem.free(self.jobs)
+            self.jobs = table
+            self.capacity = grown
+        job: int = self.jobs + self.n * _JOB_BYTES
+        mem.fill(job, 0, _JOB_BYTES)
+        mem.write_u64(job + _J_MFT, dec.mft)
+        mem.write_u64(job + _J_SAMPLE, dec.out_sample)
+        mem.write_u64(job + _J_BUFFER, dec.out_buffer)
+        mem.write_u64(job + _J_NEED, need)
+        self.first.append(len(self.units) // 3)
+        self.frames.append(frame)
+        self.decoders.append(dec)
+        self.n += 1
+        return True
+
+    def output(self, job: int, dst: int) -> bool:
+        """Have the worker also write the newest picture of `job` as
+        width*height 0xFFRRGGBB ints at address `dst` (see
+        mf_nv12_to_argb_smooth). False for sizes that converter refuses."""
+        f: MfFrame = self.frames[job]
+        if f.width <= 0 or f.height <= 0 or ((f.width | f.height | f.crop_x | f.crop_y) & 1) != 0:
+            return False
+        at: int = self.jobs + job * _JOB_BYTES
+        mem.write_u64(at + _J_DST, dst)
+        mem.write_u64(at + _J_LUMA, f.crop_y * f.stride + f.crop_x)
+        mem.write_u64(at + _J_CHROMA, f.stride * f.coded_height + (f.crop_y // 2) * f.stride + f.crop_x)
+        mem.write_u64(at + _J_STRIDE, f.stride)
+        mem.write_u64(at + _J_W, f.width)
+        mem.write_u64(at + _J_H, f.height)
+        return True
+
+    def unit(self, data: list[int], pts: int) -> None:
+        """Add one Annex-B access unit (one byte per element) to the last job."""
+        n: int = len(data)
+        if self.arena_used + n > self.arena_size:
+            grown: int = max(1 << 20, (self.arena_used + n) * 2)
+            room: int = mem.alloc(grown)
+            if self.arena != 0:
+                mem.copy(room, self.arena, self.arena_used)
+                mem.free(self.arena)
+            self.arena = room
+            self.arena_size = grown
+        at: int = self.arena + self.arena_used
+        for i in range(n):
+            mem.write_u8(at + i, data[i])
+        self.units.append(self.arena_used)
+        self.units.append(n)
+        self.units.append(pts)
+        self.arena_used += n
+
+    def run(self, threads: int) -> None:
+        """Decode every job, on up to `threads` threads including this one."""
+        if self.n == 0:
+            return
+        total: int = len(self.units) // 3
+        table: int = mem.alloc(max(1, total) * _UNIT_BYTES)
+        for i in range(total):
+            mem.write_u64(table + i * _UNIT_BYTES, self.arena + self.units[i * 3])
+            mem.write_u64(table + i * _UNIT_BYTES + 8, self.units[i * 3 + 1])
+            mem.write_u64(table + i * _UNIT_BYTES + 16, self.units[i * 3 + 2])
+        for j in range(self.n):
+            job: int = self.jobs + j * _JOB_BYTES
+            last: int = self.first[j + 1] if j + 1 < self.n else total
+            mem.write_u64(job + _J_UNITS, table + self.first[j] * _UNIT_BYTES)
+            mem.write_u64(job + _J_COUNT, last - self.first[j])
+            mem.write_u64(job + _J_DATA, mem.address_of(self.frames[j].data))
+        mem.write_u64(self.state, 0)
+        mem.write_u64(self.state + 8, self.n)
+        mem.write_u64(self.state + 16, self.jobs)
+        handles: list[int] = []
+        for k in range(min(threads, self.n) - 1):
+            handle: int = mem.thread_create(callback_address(_batch_worker), self.state)
+            if handle != 0:
+                handles.append(handle)
+        _batch_worker(self.state)
+        for handle in handles:
+            mem.thread_join(handle)
+        mem.free(table)
+        for j in range(self.n):
+            job2: int = self.jobs + j * _JOB_BYTES
+            done: int = mem.read_u64(job2 + _J_PICTURES)
+            dec: MfDecoder = self.decoders[j]
+            dec.frames_out += done
+            # A new picture size (a rotated phone) is announced once: agree on
+            # the new output format now, as pull() does, or the decoder writes
+            # the new pictures in the old layout. begin() refuses the stream
+            # until push/pull has produced a picture again.
+            hr: int = mem.read_i64(job2 + _J_STATUS)
+            if hr < 0:
+                dec.frames_out = 0
+                if hr == MF_E_TRANSFORM_STREAM_CHANGE:
+                    dec.stream_changes += 1
+                    dec.set_output_nv12()
+            if done > 0:
+                self.frames[j].pts = mem.read_i64(job2 + _J_PTS)
+
+    def pictures(self, job: int) -> int:
+        return mem.read_u64(self.jobs + job * _JOB_BYTES + _J_PICTURES)
+
+    def status(self, job: int) -> int:
+        """0, or the HRESULT that stopped the job."""
+        return mem.read_i64(self.jobs + job * _JOB_BYTES + _J_STATUS)
+
+    def close(self) -> None:
+        if self.jobs != 0:
+            mem.free(self.jobs)
+            self.jobs = 0
+        if self.arena != 0:
+            mem.free(self.arena)
+            self.arena = 0
+        if self.state != 0:
+            mem.free(self.state)
+            self.state = 0
+        self.capacity = 0
+        self.arena_size = 0
+        self.n = 0

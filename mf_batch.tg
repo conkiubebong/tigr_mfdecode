@@ -1,0 +1,2 @@
+# Compatibility entry for mf_batch.
+from mfdecode.decode.mf_batch import MfBatch
